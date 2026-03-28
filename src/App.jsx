@@ -245,50 +245,68 @@ function App() {
 
       fabricCanvas.on('object:modified', async (e) => {
         const obj = e.target;
-        console.log('object:modified triggered', obj?.annotationId, obj?.left, obj?.top);
         if (obj && obj.annotationId) {
           const imgOffset = fabricCanvas.imageOffset || { left: 0, top: 0 };
-          const newLeft = obj.left - imgOffset.left;
-          const newTop = obj.top - imgOffset.top;
-          
-          console.log('Updating annotation position:', obj.annotationId, 'newLeft:', newLeft, 'newTop:', newTop, 'imgOffset:', imgOffset);
-          
-          // Update local state
+          const newLeft  = obj.left   - imgOffset.left;
+          const newTop   = obj.top    - imgOffset.top;
+          const newScaleX = obj.scaleX ?? 1;
+          const newScaleY = obj.scaleY ?? 1;
+          const newAngle  = obj.angle  ?? 0;
+
+          // Compute actual displayed dimensions so they round-trip correctly
+          const newWidth  = obj.width  !== undefined ? obj.width  * newScaleX : undefined;
+          const newHeight = obj.height !== undefined ? obj.height * newScaleY : undefined;
+          const newRadius = obj.radius !== undefined ? obj.radius * newScaleX : undefined;
+
+          // Update local state — persist all geometry, not just position
           setAnnotations(prev => {
             const updated = { ...prev };
             for (const key of Object.keys(updated)) {
               updated[key] = updated[key].map(a => {
                 if (a.id === obj.annotationId) {
-                  return { ...a, left: newLeft, top: newTop };
+                  return {
+                    ...a,
+                    left:   newLeft,
+                    top:    newTop,
+                    scaleX: newScaleX,
+                    scaleY: newScaleY,
+                    angle:  newAngle,
+                    ...(newWidth  !== undefined && { width:  newWidth  }),
+                    ...(newHeight !== undefined && { height: newHeight }),
+                    ...(newRadius !== undefined && { radius: newRadius }),
+                  };
                 }
                 return a;
               });
             }
             return updated;
           });
-          
-          // Sync position to database
+
+          // Sync all geometry to database
           if (window.electron) {
             const currentImages = imagesRef.current;
-            const currentIndex = currentImageIndexRef.current;
-            const currentImage = currentImages[currentIndex];
-            console.log('Syncing to database - images count:', currentImages.length, 'index:', currentIndex, 'image:', currentImage?.path);
+            const currentIndex  = currentImageIndexRef.current;
+            const currentImage  = currentImages[currentIndex];
             if (currentImage) {
               try {
-                const result = await window.electron.updateAnnotation({
-                  imagePath: currentImage.path,
+                await window.electron.updateAnnotation({
+                  imagePath:    currentImage.path,
                   annotationId: obj.annotationId,
-                  updates: { left: newLeft, top: newTop }
+                  updates: {
+                    left:   newLeft,
+                    top:    newTop,
+                    scaleX: newScaleX,
+                    scaleY: newScaleY,
+                    angle:  newAngle,
+                    ...(newWidth  !== undefined && { width:  newWidth  }),
+                    ...(newHeight !== undefined && { height: newHeight }),
+                    ...(newRadius !== undefined && { radius: newRadius }),
+                  }
                 });
-                console.log('Database update result:', result);
               } catch (err) {
-                console.error('Failed to update annotation position:', err);
+                console.error('Failed to update annotation geometry:', err);
               }
-            } else {
-              console.error('No current image found! images:', currentImages.length, 'index:', currentIndex);
             }
-          } else {
-            console.log('window.electron not available, skipping database sync');
           }
         }
       });
@@ -446,10 +464,13 @@ function App() {
 
     if (annotation.type === 'rect') {
       shape = new fabric.Rect({
-        left: adjustedLeft,
-        top: adjustedTop,
-        width: annotation.width,
-        height: annotation.height,
+        left:    adjustedLeft,
+        top:     adjustedTop,
+        width:   annotation.width,
+        height:  annotation.height,
+        scaleX:  annotation.scaleX ?? 1,
+        scaleY:  annotation.scaleY ?? 1,
+        angle:   annotation.angle  ?? 0,
         fill: 'rgba(255,0,0,0.05)',
         stroke: '#ef4444',
         strokeWidth: 3,
@@ -457,9 +478,12 @@ function App() {
       });
     } else if (annotation.type === 'circle') {
       shape = new fabric.Circle({
-        left: adjustedLeft,
-        top: adjustedTop,
+        left:   adjustedLeft,
+        top:    adjustedTop,
         radius: annotation.radius,
+        scaleX: annotation.scaleX ?? 1,
+        scaleY: annotation.scaleY ?? 1,
+        angle:  annotation.angle  ?? 0,
         fill: 'rgba(59,130,246,0.05)',
         stroke: '#3b82f6',
         strokeWidth: 3,
@@ -467,10 +491,13 @@ function App() {
       });
     } else if (annotation.type === 'text') {
       shape = new fabric.Text(annotation.text, {
-        left: adjustedLeft,
-        top: adjustedTop,
+        left:     adjustedLeft,
+        top:      adjustedTop,
         fontSize: annotation.fontSize || 24,
-        fill: annotation.color || '#059669',
+        fill:     annotation.color   || '#059669',
+        scaleX:   annotation.scaleX  ?? 1,
+        scaleY:   annotation.scaleY  ?? 1,
+        angle:    annotation.angle   ?? 0,
         annotationId: annotation.id,
         selectable: true
       });

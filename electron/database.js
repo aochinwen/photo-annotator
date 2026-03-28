@@ -41,6 +41,9 @@ export function initDatabase() {
       path_data TEXT,
       stroke_width INTEGER,
       description TEXT,
+      scale_x REAL DEFAULT 1,
+      scale_y REAL DEFAULT 1,
+      angle REAL DEFAULT 0,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (image_id) REFERENCES images(id) ON DELETE CASCADE
     );
@@ -56,12 +59,18 @@ export function initDatabase() {
     
     if (!columnNames.includes('path_data')) {
       db.exec('ALTER TABLE annotations ADD COLUMN path_data TEXT');
-      console.log('Added path_data column to annotations table');
     }
-    
     if (!columnNames.includes('stroke_width')) {
       db.exec('ALTER TABLE annotations ADD COLUMN stroke_width INTEGER');
-      console.log('Added stroke_width column to annotations table');
+    }
+    if (!columnNames.includes('scale_x')) {
+      db.exec('ALTER TABLE annotations ADD COLUMN scale_x REAL DEFAULT 1');
+    }
+    if (!columnNames.includes('scale_y')) {
+      db.exec('ALTER TABLE annotations ADD COLUMN scale_y REAL DEFAULT 1');
+    }
+    if (!columnNames.includes('angle')) {
+      db.exec('ALTER TABLE annotations ADD COLUMN angle REAL DEFAULT 0');
     }
   } catch (err) {
     console.error('Migration error:', err);
@@ -90,8 +99,9 @@ export function saveAnnotation(imagePath, annotationData) {
   const stmt = db.prepare(`
     INSERT INTO annotations (
       image_id, annotation_id, type, left_pos, top_pos, 
-      width, height, radius, text, font_size, color, path_data, stroke_width, description
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      width, height, radius, text, font_size, color, path_data, stroke_width, description,
+      scale_x, scale_y, angle
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   
   const result = stmt.run(
@@ -99,16 +109,19 @@ export function saveAnnotation(imagePath, annotationData) {
     annotationData.id,
     annotationData.type,
     annotationData.left || 0,
-    annotationData.top || 0,
-    annotationData.width || null,
+    annotationData.top  || 0,
+    annotationData.width  || null,
     annotationData.height || null,
     annotationData.radius || null,
-    annotationData.text || null,
-    annotationData.fontSize || null,
-    annotationData.color || null,
+    annotationData.text   || null,
+    annotationData.fontSize    || null,
+    annotationData.color       || null,
     annotationData.path ? JSON.stringify(annotationData.path) : null,
     annotationData.strokeWidth || null,
-    annotationData.description || null
+    annotationData.description || null,
+    annotationData.scaleX ?? 1,
+    annotationData.scaleY ?? 1,
+    annotationData.angle  ?? 0
   );
   
   return result.lastInsertRowid;
@@ -126,19 +139,22 @@ export function getAnnotations(imagePath) {
   
   // Convert database format back to app format
   return rows.map(row => ({
-    id: row.annotation_id,
-    type: row.type,
-    left: row.left_pos,
-    top: row.top_pos,
-    width: row.width,
-    height: row.height,
-    radius: row.radius,
-    text: row.text,
-    fontSize: row.font_size,
-    color: row.color,
-    path: row.path_data ? JSON.parse(row.path_data) : null,
+    id:          row.annotation_id,
+    type:        row.type,
+    left:        row.left_pos,
+    top:         row.top_pos,
+    width:       row.width,
+    height:      row.height,
+    radius:      row.radius,
+    text:        row.text,
+    fontSize:    row.font_size,
+    color:       row.color,
+    path:        row.path_data ? JSON.parse(row.path_data) : null,
     strokeWidth: row.stroke_width,
-    description: row.description
+    description: row.description,
+    scaleX:      row.scale_x ?? 1,
+    scaleY:      row.scale_y ?? 1,
+    angle:       row.angle   ?? 0,
   }));
 }
 
@@ -148,18 +164,15 @@ export function updateAnnotation(imagePath, annotationId, updates) {
   const fields = [];
   const values = [];
   
-  if (updates.description !== undefined) {
-    fields.push('description = ?');
-    values.push(updates.description);
-  }
-  if (updates.left !== undefined) {
-    fields.push('left_pos = ?');
-    values.push(updates.left);
-  }
-  if (updates.top !== undefined) {
-    fields.push('top_pos = ?');
-    values.push(updates.top);
-  }
+  if (updates.description !== undefined) { fields.push('description = ?'); values.push(updates.description); }
+  if (updates.left    !== undefined)      { fields.push('left_pos = ?');    values.push(updates.left);    }
+  if (updates.top     !== undefined)      { fields.push('top_pos = ?');     values.push(updates.top);     }
+  if (updates.width   !== undefined)      { fields.push('width = ?');       values.push(updates.width);   }
+  if (updates.height  !== undefined)      { fields.push('height = ?');      values.push(updates.height);  }
+  if (updates.radius  !== undefined)      { fields.push('radius = ?');      values.push(updates.radius);  }
+  if (updates.scaleX  !== undefined)      { fields.push('scale_x = ?');     values.push(updates.scaleX);  }
+  if (updates.scaleY  !== undefined)      { fields.push('scale_y = ?');     values.push(updates.scaleY);  }
+  if (updates.angle   !== undefined)      { fields.push('angle = ?');       values.push(updates.angle);   }
   
   if (fields.length === 0) return;
   
