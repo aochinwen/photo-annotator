@@ -72,10 +72,10 @@ app.on('before-quit', () => {
 
 function setupIpcHandlers() {
   // Dialog: Select save location for PDF
-  ipcMain.handle('dialog:selectSaveLocation', async () => {
+  ipcMain.handle('dialog:selectSaveLocation', async (event, defaultName) => {
     const result = await dialog.showSaveDialog(mainWindow, {
       title: 'Save PDF As',
-      defaultPath: 'annotated-images.pdf',
+      defaultPath: defaultName || 'annotated-images.pdf',
       filters: [
         { name: 'PDF Files', extensions: ['pdf'] }
       ]
@@ -86,6 +86,18 @@ function setupIpcHandlers() {
     }
 
     return result.filePath;
+  });
+
+  // File: Write raw bytes to disk (used for reliable PDF saving in Electron)
+  ipcMain.handle('file:writeFile', async (event, { filePath, base64Data }) => {
+    try {
+      const buffer = Buffer.from(base64Data, 'base64');
+      fs.writeFileSync(filePath, buffer);
+      return { success: true };
+    } catch (error) {
+      console.error('Error writing file:', error);
+      return { success: false, error: error.message };
+    }
   });
 
   // Dialog: Open folder

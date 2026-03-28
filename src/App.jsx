@@ -891,30 +891,33 @@ function App() {
     const fontStack = `"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", 
                         "Noto Sans CJK SC", "WenQuanYi Micro Hei", Arial, sans-serif`;
 
-    const PADDING   = 12;
-    const LINE_H    = 20;   // px between lines
-    const FONT_SIZE = 14;   // px
-    const SMALL     = 12;
+    // Fixed large sizes — this canvas is rendered at 1200px wide and scaled down
+    // to the PDF sidebar column (~55mm). At 72dpi in PDF, 55mm ≈ 157pt.
+    // Using large px values here means text is crisp when downscaled.
+    const PADDING   = 40;
+    const LINE_H    = 80;    // px between lines
+    const FONT_SIZE = 72;    // px — bold annotation label
+    const SMALL     = 60;    // px — description text
     let y = PADDING + FONT_SIZE;
 
     // Title
     ctx.fillStyle = '#1e293b';
-    ctx.font = `bold ${FONT_SIZE + 2}px ${fontStack}`;
+    ctx.font = `bold ${FONT_SIZE + 10}px ${fontStack}`;
     ctx.fillText('Annotations', PADDING, y);
     y += LINE_H * 1.4;
 
     // Divider
     ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.moveTo(PADDING, y - 6);
-    ctx.lineTo(widthPx - PADDING, y - 6);
+    ctx.moveTo(PADDING, y - 16);
+    ctx.lineTo(widthPx - PADDING, y - 16);
     ctx.stroke();
+    y += 10;
 
-    // Helper: word-wrap text to fit widthPx - 2*PADDING
+    // Helper: word-wrap text to fit available width
     const wrapText = (text, maxWidth, fontSize) => {
       ctx.font = `${fontSize}px ${fontStack}`;
-      const words = text.split('');
       const lines = [];
       let line = '';
       for (const ch of text) {
@@ -930,21 +933,23 @@ function App() {
       return lines;
     };
 
-    const maxTextWidth = widthPx - PADDING * 2 - 24; // leave room for index badge
+    const BADGE_R    = 36;   // badge radius px
+    const BADGE_X    = PADDING + BADGE_R;
+    const TEXT_START = PADDING + BADGE_R * 2 + 16;
+    const maxTextWidth = widthPx - TEXT_START - PADDING;
 
     imageAnnotations.forEach((annotation, idx) => {
-      if (y > heightPx - PADDING) return; // overflow guard
+      if (y > heightPx - PADDING * 2) return; // overflow guard
 
       // Index badge
-      const badgeX = PADDING + 10;
       ctx.fillStyle = '#1e40af';
       ctx.beginPath();
-      ctx.arc(badgeX, y - 4, 10, 0, Math.PI * 2);
+      ctx.arc(BADGE_X, y - BADGE_R * 0.3, BADGE_R, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#ffffff';
       ctx.font = `bold ${SMALL}px ${fontStack}`;
       ctx.textAlign = 'center';
-      ctx.fillText(String(idx + 1), badgeX, y);
+      ctx.fillText(String(idx + 1), BADGE_X, y + BADGE_R * 0.3);
       ctx.textAlign = 'left';
 
       // Type label
@@ -956,7 +961,7 @@ function App() {
       const typeLines = wrapText(typeText, maxTextWidth, FONT_SIZE);
       typeLines.forEach(line => {
         if (y <= heightPx - PADDING) {
-          ctx.fillText(line, PADDING + 24, y);
+          ctx.fillText(line, TEXT_START, y);
           y += LINE_H;
         }
       });
@@ -968,31 +973,31 @@ function App() {
         const descLines = wrapText(annotation.description, maxTextWidth, SMALL);
         descLines.forEach(line => {
           if (y <= heightPx - PADDING) {
-            ctx.fillText(line, PADDING + 24, y);
-            y += LINE_H - 2;
+            ctx.fillText(line, TEXT_START, y);
+            y += LINE_H - 10;
           }
         });
       }
 
-      y += 6; // gap between annotations
+      y += 24; // gap between annotations
 
       // Thin separator
       if (idx < imageAnnotations.length - 1 && y <= heightPx - PADDING) {
         ctx.strokeStyle = '#e2e8f0';
-        ctx.lineWidth = 0.5;
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(PADDING, y - 2);
-        ctx.lineTo(widthPx - PADDING, y - 2);
+        ctx.moveTo(PADDING, y - 8);
+        ctx.lineTo(widthPx - PADDING, y - 8);
         ctx.stroke();
-        y += 4;
+        y += 16;
       }
     });
 
     // Filename footer
     ctx.fillStyle = '#94a3b8';
-    ctx.font = `${SMALL - 2}px ${fontStack}`;
-    const short = imageFilename.length > 35 ? imageFilename.substring(0, 32) + '...' : imageFilename;
-    ctx.fillText(short, PADDING, heightPx - 8);
+    ctx.font = `${SMALL - 10}px ${fontStack}`;
+    const short = imageFilename.length > 40 ? imageFilename.substring(0, 37) + '...' : imageFilename;
+    ctx.fillText(short, PADDING, heightPx - 24);
 
     return canvas.toDataURL('image/png');
   };
@@ -1226,17 +1231,16 @@ function App() {
                 
                 pdf.addImage(imgData, 'JPEG', 10, 10, imageWidth, finalImgHeight);
                 
-                // Render sidebar using Canvas2D for full Unicode/CJK support.
-                // jsPDF's built-in fonts cannot render Chinese characters — they appear
-                // as garbled symbols. Canvas2D uses the OS font stack which includes
-                // system CJK fonts on macOS (PingFang SC), Windows (Microsoft YaHei),
-                // and Linux (Noto Sans CJK), so Chinese text renders correctly.
-                const sidebarPx    = Math.round(sidebarWidth * (exportWidth / imageWidth) * 3); // ~3x for sharpness
-                const sidebarHtPx  = Math.round((pageHeight - 20) * (exportHeight / finalImgHeight) * 3);
+              // Render sidebar at a fixed large canvas size so fonts are always legible.
+                // 1200 x 1800 px canvas renders at ~72px font, then jsPDF scales it down
+                // to the sidebar column (~27% of A4 width = ~56mm). The high resolution
+                // ensures the text is sharp and readable at any zoom level in the PDF.
+                const SIDEBAR_CANVAS_W = 1200;
+                const SIDEBAR_CANVAS_H = 1800;
                 const sidebarImgData = renderSidebarAsImage(
                   imageAnnotations,
-                  Math.max(sidebarPx, 300),
-                  Math.max(sidebarHtPx, 600),
+                  SIDEBAR_CANVAS_W,
+                  SIDEBAR_CANVAS_H,
                   imageFile.name
                 );
                 pdf.addImage(sidebarImgData, 'PNG', sidebarX, 10, sidebarWidth, pageHeight - 20);
@@ -1249,8 +1253,8 @@ function App() {
                 pdf.text(filename, 10, pageHeight - 5);
                 pdf.setTextColor(0, 0, 0);
 
+                currentImageInBatch++; // increment BEFORE resolve so loop sees updated value
                 resolve();
-                currentImageInBatch++;
               }, 100);
             });
           };
@@ -1272,23 +1276,42 @@ function App() {
     }
   };
   
-  // Helper function to save a PDF with proper naming
+  // Helper function to save a PDF with proper naming.
+  // In Electron: uses native fs.writeFile via IPC — reliable for multiple sequential saves.
+  // In browser: falls back to blob URL + link.click() download.
   const savePdf = async (pdf, index, nameWithoutExt, extension, total) => {
     const suffix = total > 1 ? `-part${index + 1}` : '';
     const filename = `${nameWithoutExt}${suffix}.${extension}`;
     
     try {
       const arrayBuffer = pdf.output('arraybuffer');
-      const blob = new Blob([arrayBuffer], { type: 'application/pdf' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      console.log(`PDF part ${index + 1}/${total} exported:`, filename, 'size:', (blob.size / 1024 / 1024).toFixed(2), 'MB');
+      
+      if (window.electron?.writeFile) {
+        // --- Electron path: write bytes directly to disk via main process ---
+        // Convert ArrayBuffer → base64 for IPC transport
+        const uint8 = new Uint8Array(arrayBuffer);
+        let binary = '';
+        for (let b = 0; b < uint8.byteLength; b++) binary += String.fromCharCode(uint8[b]);
+        const base64 = btoa(binary);
+        const result = await window.electron.writeFile(filename, base64);
+        if (!result.success) throw new Error(result.error);
+        console.log(`PDF part ${index + 1}/${total} written to disk:`, filename,
+          'size:', (arrayBuffer.byteLength / 1024 / 1024).toFixed(2), 'MB');
+      } else {
+        // --- Browser fallback: blob URL download ---
+        const blob = new Blob([arrayBuffer], { type: 'application/pdf' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        // Delay revoke so the browser download manager has time to pick up the URL
+        setTimeout(() => URL.revokeObjectURL(url), 3000);
+        console.log(`PDF part ${index + 1}/${total} download triggered:`, filename,
+          'size:', (blob.size / 1024 / 1024).toFixed(2), 'MB');
+      }
     } catch (err) {
       console.error(`Failed to export PDF part ${index + 1}:`, err);
       throw err;
