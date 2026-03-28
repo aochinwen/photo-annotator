@@ -100,26 +100,79 @@ function setupIpcHandlers() {
     }
   });
 
-  // Font: Load the bundled CJK font for jsPDF Unicode text rendering
-  ipcMain.handle('font:loadCJKFont', async () => {
-    // Try bundled font first (electron/fonts/CJKFont.ttf)
-    const candidates = [
-      path.join(__dirname, 'fonts', 'CJKFont.ttf'),
-      path.join(app.getAppPath(), 'electron', 'fonts', 'CJKFont.ttf'),
-      path.join(process.resourcesPath || '', 'fonts', 'CJKFont.ttf'),
-    ];
-    for (const fontPath of candidates) {
-      if (fs.existsSync(fontPath)) {
-        try {
-          const data = fs.readFileSync(fontPath);
-          return { success: true, base64: data.toString('base64') };
-        } catch (err) {
-          console.error('Error reading CJK font:', fontPath, err);
-        }
-      }
+  // Font: Dynamically subset a CJK font to the exact characters used in annotations.
+  // This generates a minimal TTF (~20-80KB) on demand, covering every character
+  // in the user's annotation text. Uses Python fontTools which is pre-installed on macOS.
+  ipcMain.handle('font:subsetCJKFont', async (event, { text }) => {
+    const { execFile } = await import('child_process');
+    const os = await import('os');
+
+    const srcFont = '/System/Library/Fonts/STHeiti Light.ttc';
+    if (!fs.existsSync(srcFont)) {
+      return { success: false, error: 'System CJK font not found at ' + srcFont };
     }
-    return { success: false, error: 'CJK font not found' };
+
+    const tmpOut = path.join(os.tmpdir(), `cjk-subset-${Date.now()}.ttf`);
+
+    // Build Python script that subsets the font to the requested chars + ASCII
+    const ascii = Array.from({length: 95}, (_, i) => String.fromCharCode(i + 32)).join('');
+    const punctuation = '\u3000\u3001\u3002\uff0c\uff01\uff1f\u300a\u300b\u201c\u201d\u2018\u2019\u2026\u2014\uff1a\uff1b\uff08\uff09\u3010\u3011\uff5e';
+    const allChars = [...new Set(ascii + punctuation + text)].join('');
+
+    const script = `
+import sys
+from fontTools.ttLib import TTFont
+from fontTools.subset import Subsetter, Options
+from fontTools.ttLib.tables import _c_m_a_p
+
+chars = ${JSON.stringify(allChars)}
+tt = TTFont(${JSON.stringify(srcFont)}, fontNumber=0)
+
+opts = Options()
+opts.layout_features = []
+opts.name_IDs = [1, 4]
+opts.drop_tables = ['GSUB', 'GPOS', 'GDEF', 'morx', 'kern', 'meta', 'ankr', 'trak', 'feat', 'bsln', 'prop', 'lcar', 'just', 'opbd', 'gcid']
+opts.hinting = False
+s = Subsetter(options=opts)
+s.populate(text=chars)
+s.subset(tt)
+
+# Replace cmap with format 4 (jsPDF requires cmap format 4)
+cmap_table = tt['cmap']
+char_map = {}
+for st in cmap_table.tables:
+    char_map.update(st.cmap)
+
+def make4(pid, eid):
+    f = _c_m_a_p.cmap_format_4(4)
+    f.platformID = pid; f.platEncID = eid; f.language = 0
+    f.cmap = {cp: gn for cp, gn in char_map.items() if cp < 0x10000}
+    return f
+
+cmap_table.tables = [make4(0,3), make4(3,1)]
+tt.save(${JSON.stringify(tmpOut)})
+`.trim();
+
+    return new Promise((resolve) => {
+      execFile('python3', ['-c', script], { timeout: 30000 }, (err, stdout, stderr) => {
+        if (err) {
+          console.error('Font subset error:', stderr || err.message);
+          resolve({ success: false, error: err.message });
+          return;
+        }
+        try {
+          const data = fs.readFileSync(tmpOut);
+          fs.unlinkSync(tmpOut); // Clean up temp file
+          const sizeKB = Math.round(data.length / 1024);
+          console.log(`CJK font subset: ${sizeKB}KB for ${[...new Set(text)].length} unique chars`);
+          resolve({ success: true, base64: data.toString('base64') });
+        } catch (readErr) {
+          resolve({ success: false, error: readErr.message });
+        }
+      });
+    });
   });
+
 
   // Dialog: Open folder
   ipcMain.handle('dialog:openFolder', async () => {

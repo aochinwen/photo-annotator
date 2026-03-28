@@ -41,6 +41,7 @@ function App() {
   const [freehandWidth, setFreehandWidth] = useState(3);
   const [showSettings, setShowSettings] = useState(false);
   const [pdfExportPath, setPdfExportPath] = useState('');
+  const [exportProgress, setExportProgress] = useState({ visible: false, current: 0, total: 0, phase: '' });
   const [isPanMode, setIsPanMode] = useState(true);
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const canvasRef = useRef(null);
@@ -898,16 +899,33 @@ function App() {
       return;
     }
 
-    // Load the bundled CJK font ONCE before the export loop.
-    // This gives us real Unicode/Chinese text in the PDF (searchable + copyable).
+    const totalImages = annotatedImages.length;
+    const totalPDFs = Math.ceil(totalImages / 10);
+
+    // Show progress modal immediately
+    setExportProgress({ visible: true, current: 0, total: totalImages, phase: 'Preparing fonts…' });
+
+    // Collect ALL annotation text across all images so we can generate
+    // a font subset that covers every character in the export
+    let allAnnotationText = '';
+    annotatedImages.forEach(img => {
+      (annotations[img.path] || []).forEach(ann => {
+        if (ann.text) allAnnotationText += ann.text;
+        if (ann.description) allAnnotationText += ann.description;
+      });
+    });
+
+    // Dynamically subset the CJK font to exactly the characters used.
+    // Result is a tiny TTF (~20-80KB) that jsPDF can embed for real, searchable text.
     let cjkFontBase64 = null;
-    if (window.electron?.loadCJKFont) {
-      const fontResult = await window.electron.loadCJKFont();
+    if (window.electron?.subsetCJKFont && allAnnotationText.length > 0) {
+      setExportProgress(p => ({ ...p, phase: 'Generating font subset…' }));
+      const fontResult = await window.electron.subsetCJKFont(allAnnotationText);
       if (fontResult.success) {
         cjkFontBase64 = fontResult.base64;
-        console.log('CJK font loaded, size:', Math.round(fontResult.base64.length * 0.75 / 1024), 'KB');
+        console.log('CJK font subset loaded, size:', Math.round(fontResult.base64.length * 0.75 / 1024), 'KB');
       } else {
-        console.warn('CJK font not available:', fontResult.error);
+        console.warn('CJK font subset failed:', fontResult.error);
       }
     }
 
@@ -915,9 +933,6 @@ function App() {
     const MAX_IMAGES_PER_PDF = 10;
     const JPEG_QUALITY = 0.1;
     const MAX_IMAGE_DIMENSION = 1000;
-    
-    const totalImages = annotatedImages.length;
-    const totalPDFs = Math.ceil(totalImages / MAX_IMAGES_PER_PDF);
     
     if (totalImages > MAX_IMAGES_PER_PDF) {
       console.warn(`Splitting export into ${totalPDFs} PDFs with max ${MAX_IMAGES_PER_PDF} images each`);
@@ -938,9 +953,13 @@ function App() {
     const pageHeight = pdf.internal.pageSize.getHeight();
     
     for (let i = 0; i < annotatedImages.length; i++) {
+      // Update progress
+      setExportProgress({ visible: true, current: i, total: totalImages, phase: `Exporting image ${i + 1} of ${totalImages}…` });
+
       // Start a new PDF if we've reached the batch limit
       if (currentImageInBatch >= MAX_IMAGES_PER_PDF && currentImageInBatch > 0) {
         // Save current PDF
+        setExportProgress(p => ({ ...p, phase: `Saving PDF part ${currentPdfIndex + 1}…` }));
         await savePdf(pdf, currentPdfIndex, nameWithoutExt, extension, totalPDFs);
         
         // Create new PDF
@@ -1223,12 +1242,16 @@ function App() {
     
     // Save the last PDF
     if (currentImageInBatch > 0 || annotatedImages.length === 1) {
+      setExportProgress(p => ({ ...p, phase: totalPDFs > 1 ? `Saving PDF part ${currentPdfIndex + 1}…` : 'Saving PDF…', current: totalImages }));
       await savePdf(pdf, currentPdfIndex, nameWithoutExt, extension, totalPDFs);
     }
     
-    // Notify user about multiple files
+    // Dismiss progress modal and notify
+    setExportProgress({ visible: false, current: 0, total: 0, phase: '' });
     if (totalPDFs > 1) {
-      alert(`Exported ${annotatedImages.length} images into ${totalPDFs} PDF files:\n${nameWithoutExt}-part1.${extension} through ${nameWithoutExt}-part${totalPDFs}.${extension}`);
+      alert(`Exported ${totalImages} images into ${totalPDFs} PDF files:\n${nameWithoutExt}-part1.${extension} through ${nameWithoutExt}-part${totalPDFs}.${extension}`);
+    } else {
+      alert(`Export complete! PDF saved successfully.`);
     }
   };
   
@@ -1345,6 +1368,69 @@ function App() {
 
   return (
     <div className="min-h-screen bg-gray-100">
+
+      {/* ── Export Progress Modal ── */}
+      {exportProgress.visible && (
+        <div style={{
+          position: 'fixed', inset: 0, zIndex: 9999,
+          background: 'rgba(15, 23, 42, 0.75)',
+          backdropFilter: 'blur(4px)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center'
+        }}>
+          <div style={{
+            background: 'white', borderRadius: 16, padding: '36px 44px',
+            width: 400, boxShadow: '0 24px 64px rgba(0,0,0,0.4)',
+            display: 'flex', flexDirection: 'column', gap: 20
+          }}>
+            {/* Header */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <div style={{
+                width: 40, height: 40, borderRadius: '50%',
+                background: 'linear-gradient(135deg, #3b82f6, #6366f1)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                flexShrink: 0
+              }}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                  <polyline points="14,2 14,8 20,8"/>
+                </svg>
+              </div>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 16, color: '#0f172a' }}>Exporting PDF</div>
+                <div style={{ fontSize: 13, color: '#64748b', marginTop: 2 }}>{exportProgress.phase}</div>
+              </div>
+            </div>
+
+            {/* Progress bar */}
+            <div>
+              <div style={{
+                display: 'flex', justifyContent: 'space-between',
+                fontSize: 12, color: '#94a3b8', marginBottom: 8
+              }}>
+                <span>Progress</span>
+                <span>{exportProgress.current} / {exportProgress.total} images</span>
+              </div>
+              <div style={{
+                height: 8, background: '#e2e8f0', borderRadius: 99, overflow: 'hidden'
+              }}>
+                <div style={{
+                  height: '100%', borderRadius: 99,
+                  background: 'linear-gradient(90deg, #3b82f6, #6366f1)',
+                  width: exportProgress.total > 0
+                    ? `${Math.max(4, (exportProgress.current / exportProgress.total) * 100)}%`
+                    : '4%',
+                  transition: 'width 0.4s ease'
+                }}/>
+              </div>
+            </div>
+
+            <div style={{ fontSize: 12, color: '#94a3b8', textAlign: 'center' }}>
+              Please wait — do not close the window
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="container mx-auto p-6">
         <h1 className="text-3xl font-bold text-gray-800 mb-6">Photo Annotator</h1>
         
