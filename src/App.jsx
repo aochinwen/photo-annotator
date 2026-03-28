@@ -865,14 +865,136 @@ function App() {
     setEditingDescription('');
   };
 
-  // Helper function to embed a Unicode font for Chinese support
-  const embedUnicodeFont = (pdf) => {
-    // Use a built-in font that supports more Unicode (courier-bold has better coverage)
-    // Or use the standard font and hope it works for basic Latin + some extended
-    // For proper Chinese, we'd need to embed a TTF, but that's large
-    // Instead, let's try using the built-in 'courier' which has better Unicode support than helvetica
-    pdf.setFont('courier', 'normal');
-    pdf.setFont('courier', 'bold');
+  /**
+   * Renders the annotation sidebar as a Canvas2D image, which supports full Unicode/CJK.
+   * jsPDF built-in fonts (Helvetica, Courier) only cover Latin — Chinese characters
+   * get garbled. By drawing onto an HTML5 canvas and embedding the PNG into the PDF
+   * we leverage the OS/browser font stack for correct glyph rendering.
+   *
+   * @param {Array}  imageAnnotations  annotations for this image
+   * @param {number} widthPx           pixel width of the sidebar canvas
+   * @param {number} heightPx          pixel height of the sidebar canvas
+   * @param {string} imageFilename     short label printed at top
+   * @returns {string}  PNG data-URL ready for pdf.addImage()
+   */
+  const renderSidebarAsImage = (imageAnnotations, widthPx, heightPx, imageFilename) => {
+    const canvas = document.createElement('canvas');
+    canvas.width  = widthPx;
+    canvas.height = heightPx;
+    const ctx = canvas.getContext('2d');
+
+    // Background
+    ctx.fillStyle = '#f5f5f5';
+    ctx.fillRect(0, 0, widthPx, heightPx);
+
+    // Use a system font stack that includes CJK fonts
+    const fontStack = `"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", 
+                        "Noto Sans CJK SC", "WenQuanYi Micro Hei", Arial, sans-serif`;
+
+    const PADDING   = 12;
+    const LINE_H    = 20;   // px between lines
+    const FONT_SIZE = 14;   // px
+    const SMALL     = 12;
+    let y = PADDING + FONT_SIZE;
+
+    // Title
+    ctx.fillStyle = '#1e293b';
+    ctx.font = `bold ${FONT_SIZE + 2}px ${fontStack}`;
+    ctx.fillText('Annotations', PADDING, y);
+    y += LINE_H * 1.4;
+
+    // Divider
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(PADDING, y - 6);
+    ctx.lineTo(widthPx - PADDING, y - 6);
+    ctx.stroke();
+
+    // Helper: word-wrap text to fit widthPx - 2*PADDING
+    const wrapText = (text, maxWidth, fontSize) => {
+      ctx.font = `${fontSize}px ${fontStack}`;
+      const words = text.split('');
+      const lines = [];
+      let line = '';
+      for (const ch of text) {
+        const test = line + ch;
+        if (ctx.measureText(test).width > maxWidth && line.length > 0) {
+          lines.push(line);
+          line = ch;
+        } else {
+          line = test;
+        }
+      }
+      if (line) lines.push(line);
+      return lines;
+    };
+
+    const maxTextWidth = widthPx - PADDING * 2 - 24; // leave room for index badge
+
+    imageAnnotations.forEach((annotation, idx) => {
+      if (y > heightPx - PADDING) return; // overflow guard
+
+      // Index badge
+      const badgeX = PADDING + 10;
+      ctx.fillStyle = '#1e40af';
+      ctx.beginPath();
+      ctx.arc(badgeX, y - 4, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `bold ${SMALL}px ${fontStack}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(String(idx + 1), badgeX, y);
+      ctx.textAlign = 'left';
+
+      // Type label
+      const typeText = annotation.type === 'text'
+        ? `"${annotation.text}"`
+        : annotation.type.charAt(0).toUpperCase() + annotation.type.slice(1);
+      ctx.fillStyle = '#334155';
+      ctx.font = `bold ${FONT_SIZE}px ${fontStack}`;
+      const typeLines = wrapText(typeText, maxTextWidth, FONT_SIZE);
+      typeLines.forEach(line => {
+        if (y <= heightPx - PADDING) {
+          ctx.fillText(line, PADDING + 24, y);
+          y += LINE_H;
+        }
+      });
+
+      // Description (CJK-safe)
+      if (annotation.description) {
+        ctx.fillStyle = '#64748b';
+        ctx.font = `${SMALL}px ${fontStack}`;
+        const descLines = wrapText(annotation.description, maxTextWidth, SMALL);
+        descLines.forEach(line => {
+          if (y <= heightPx - PADDING) {
+            ctx.fillText(line, PADDING + 24, y);
+            y += LINE_H - 2;
+          }
+        });
+      }
+
+      y += 6; // gap between annotations
+
+      // Thin separator
+      if (idx < imageAnnotations.length - 1 && y <= heightPx - PADDING) {
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 0.5;
+        ctx.beginPath();
+        ctx.moveTo(PADDING, y - 2);
+        ctx.lineTo(widthPx - PADDING, y - 2);
+        ctx.stroke();
+        y += 4;
+      }
+    });
+
+    // Filename footer
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `${SMALL - 2}px ${fontStack}`;
+    const short = imageFilename.length > 35 ? imageFilename.substring(0, 32) + '...' : imageFilename;
+    ctx.fillText(short, PADDING, heightPx - 8);
+
+    return canvas.toDataURL('image/png');
   };
 
   const exportToPDF = async () => {
@@ -908,7 +1030,6 @@ function App() {
     let currentPdfIndex = 0;
     let currentImageInBatch = 0;
     let pdf = new jsPDF('p', 'mm', 'a4');
-    embedUnicodeFont(pdf);
     const pageWidth = pdf.internal.pageSize.getWidth();
     const pageHeight = pdf.internal.pageSize.getHeight();
     
@@ -922,7 +1043,6 @@ function App() {
         currentPdfIndex++;
         currentImageInBatch = 0;
         pdf = new jsPDF('p', 'mm', 'a4');
-        embedUnicodeFont(pdf);
       }
       
       if (currentImageInBatch > 0) pdf.addPage();
@@ -987,10 +1107,12 @@ function App() {
               const imageAnnotations = annotations[imageFile.path] || [];
               imageAnnotations.forEach((annotation, idx) => {
                 let shape;
+                // Annotations are stored RELATIVE to the image (imageOffset already subtracted at draw time).
+                // In export we only need to scale by (exportSize / displayedSize) — no offset subtraction needed.
                 if (annotation.type === 'rect') {
                   shape = new fabric.Rect({
-                    left: (annotation.left - offsetX) * scaleX,
-                    top: (annotation.top - offsetY) * scaleY,
+                    left: annotation.left * scaleX,
+                    top: annotation.top * scaleY,
                     width: annotation.width * scaleX,
                     height: annotation.height * scaleY,
                     fill: 'transparent',
@@ -1000,8 +1122,8 @@ function App() {
                 } else if (annotation.type === 'circle') {
                   if (Math.abs(scaleX - scaleY) < 0.01) {
                     shape = new fabric.Circle({
-                      left: (annotation.left - offsetX) * scaleX,
-                      top: (annotation.top - offsetY) * scaleY,
+                      left: annotation.left * scaleX,
+                      top: annotation.top * scaleY,
                       radius: annotation.radius * scaleX,
                       fill: 'transparent',
                       stroke: '#3b82f6',
@@ -1009,8 +1131,8 @@ function App() {
                     });
                   } else {
                     shape = new fabric.Ellipse({
-                      left: (annotation.left - offsetX) * scaleX,
-                      top: (annotation.top - offsetY) * scaleY,
+                      left: annotation.left * scaleX,
+                      top: annotation.top * scaleY,
                       rx: annotation.radius * scaleX,
                       ry: annotation.radius * scaleY,
                       fill: 'transparent',
@@ -1020,8 +1142,8 @@ function App() {
                   }
                 } else if (annotation.type === 'text') {
                   shape = new fabric.Text(annotation.text, {
-                    left: (annotation.left - offsetX) * scaleX,
-                    top: (annotation.top - offsetY) * scaleY,
+                    left: annotation.left * scaleX,
+                    top: annotation.top * scaleY,
                     fontSize: (annotation.fontSize || 24) * Math.max(scaleX, scaleY),
                     fill: annotation.color || '#059669'
                   });
@@ -1032,7 +1154,7 @@ function App() {
                         const command = segment[0];
                         const coords = segment.slice(1).map((val, idx) => {
                           if (typeof val === 'number') {
-                            return idx % 2 === 0 ? (val - offsetX) * scaleX : (val - offsetY) * scaleY;
+                            return idx % 2 === 0 ? val * scaleX : val * scaleY;
                           }
                           return val;
                         });
@@ -1104,49 +1226,29 @@ function App() {
                 
                 pdf.addImage(imgData, 'JPEG', 10, 10, imageWidth, finalImgHeight);
                 
-                // Draw sidebar background
-                pdf.setFillColor(245, 245, 245);
-                pdf.rect(sidebarX, 10, sidebarWidth, pageHeight - 20, 'F');
-                
-                // Sidebar title
-                pdf.setFontSize(10);
-                pdf.setFont('courier', 'bold');
-                pdf.text('Annotations', sidebarX + 2, 16);
-                
-                // List annotations
-                pdf.setFont('courier', 'normal');
-                pdf.setFontSize(8);
-                let yPos = 22;
-                
-                imageAnnotations.forEach((annotation, idx) => {
-                  if (yPos > pageHeight - 15) return;
-                  
-                  pdf.setFont('courier', 'bold');
-                  pdf.text(`${idx + 1}.`, sidebarX + 2, yPos);
-                  
-                  pdf.setFont('courier', 'normal');
-                  const typeText = annotation.type === 'text' ? `"${annotation.text}"` : annotation.type;
-                  const lines = pdf.splitTextToSize(typeText, sidebarWidth - 4);
-                  pdf.text(lines, sidebarX + 6, yPos);
-                  yPos += lines.length * 3.5;
-                  
-                  if (annotation.description) {
-                    pdf.setTextColor(100, 100, 100);
-                    const descLines = pdf.splitTextToSize(annotation.description, sidebarWidth - 4);
-                    pdf.text(descLines, sidebarX + 2, yPos);
-                    yPos += descLines.length * 3.5;
-                    pdf.setTextColor(0, 0, 0);
-                  }
-                  
-                  yPos += 2;
-                });
-                
-                // Image filename at bottom
+                // Render sidebar using Canvas2D for full Unicode/CJK support.
+                // jsPDF's built-in fonts cannot render Chinese characters — they appear
+                // as garbled symbols. Canvas2D uses the OS font stack which includes
+                // system CJK fonts on macOS (PingFang SC), Windows (Microsoft YaHei),
+                // and Linux (Noto Sans CJK), so Chinese text renders correctly.
+                const sidebarPx    = Math.round(sidebarWidth * (exportWidth / imageWidth) * 3); // ~3x for sharpness
+                const sidebarHtPx  = Math.round((pageHeight - 20) * (exportHeight / finalImgHeight) * 3);
+                const sidebarImgData = renderSidebarAsImage(
+                  imageAnnotations,
+                  Math.max(sidebarPx, 300),
+                  Math.max(sidebarHtPx, 600),
+                  imageFile.name
+                );
+                pdf.addImage(sidebarImgData, 'PNG', sidebarX, 10, sidebarWidth, pageHeight - 20);
+
+                // Image filename at bottom left (Latin-safe, use built-in font)
                 pdf.setFontSize(7);
+                pdf.setFont('helvetica', 'normal');
                 pdf.setTextColor(120, 120, 120);
                 const filename = imageFile.name.length > 30 ? imageFile.name.substring(0, 27) + '...' : imageFile.name;
                 pdf.text(filename, 10, pageHeight - 5);
-                
+                pdf.setTextColor(0, 0, 0);
+
                 resolve();
                 currentImageInBatch++;
               }, 100);
