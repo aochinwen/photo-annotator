@@ -41,6 +41,7 @@ function App() {
   const [freehandWidth, setFreehandWidth] = useState(3);
   const [showSettings, setShowSettings] = useState(false);
   const [pdfExportPath, setPdfExportPath] = useState('');
+  const [jpegQuality, setJpegQuality] = useState(0.3);
   const [exportProgress, setExportProgress] = useState({ visible: false, current: 0, total: 0, phase: '' });
   const [isPanMode, setIsPanMode] = useState(true);
   const [isSelectionMode, setIsSelectionMode] = useState(false);
@@ -53,6 +54,34 @@ function App() {
   const imagesRef = useRef([]);
   const currentImageIndexRef = useRef(0);
   const [canvasSize, setCanvasSize] = useState({ width: 800, height: 600 });
+  const imageViewerRef = useRef(null); // for scroll-to on annotation list click
+
+  // ── Config persistence ──────────────────────────────────────────────────────
+  // Load settings from localStorage on first mount
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('photoAnnotatorConfig');
+      if (saved) {
+        const cfg = JSON.parse(saved);
+        if (cfg.pdfExportPath !== undefined) setPdfExportPath(cfg.pdfExportPath);
+        if (cfg.jpegQuality   !== undefined) setJpegQuality(cfg.jpegQuality);
+        if (cfg.freehandColor !== undefined) setFreehandColor(cfg.freehandColor);
+        if (cfg.freehandWidth !== undefined) setFreehandWidth(cfg.freehandWidth);
+        if (cfg.textFontSize  !== undefined) setTextFontSize(cfg.textFontSize);
+        if (cfg.textColor     !== undefined) setTextColor(cfg.textColor);
+      }
+    } catch (e) { /* ignore corrupt config */ }
+  }, []);
+
+  // Save settings whenever any config value changes
+  useEffect(() => {
+    try {
+      localStorage.setItem('photoAnnotatorConfig', JSON.stringify({
+        pdfExportPath, jpegQuality, freehandColor, freehandWidth, textFontSize, textColor
+      }));
+    } catch (e) { /* ignore write errors */ }
+  }, [pdfExportPath, jpegQuality, freehandColor, freehandWidth, textFontSize, textColor]);
+  // ────────────────────────────────────────────────────────────────────────────
 
   // Update refs when state changes
   useEffect(() => {
@@ -931,7 +960,7 @@ function App() {
 
     // Constants for PDF export
     const MAX_IMAGES_PER_PDF = 10;
-    const JPEG_QUALITY = 0.1;
+    const JPEG_QUALITY = jpegQuality;  // from settings
     const MAX_IMAGE_DIMENSION = 1000;
     
     if (totalImages > MAX_IMAGES_PER_PDF) {
@@ -1313,6 +1342,9 @@ function App() {
       setCurrentImageIndex(imageIndex);
     }
     
+    // Scroll the image viewer into view
+    imageViewerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
     // Wait for image to load then center on annotation
     setTimeout(() => {
       const fc = fabricCanvasRef.current;
@@ -1434,7 +1466,7 @@ function App() {
       <div className="container mx-auto p-6">
         <h1 className="text-3xl font-bold text-gray-800 mb-6">Photo Annotator</h1>
         
-        <div className="bg-white rounded-lg shadow-lg p-6 mb-6">
+        <div ref={imageViewerRef} className="bg-white rounded-lg shadow-lg p-6 mb-6">
           <div className="flex items-center gap-4 mb-4">
             <button
               onClick={handleFolderSelect}
@@ -1578,7 +1610,85 @@ function App() {
             )}
           </div>
 
-          <div ref={canvasWrapperRef} className="relative w-full border-2 border-gray-300 rounded-lg mb-4">
+          {/* ── Viewer row: left annotation panel + canvas ── */}
+          <div className="flex gap-3 mb-4">
+
+            {/* Left Annotation Panel */}
+            {images.length > 0 && (() => {
+              const curAnnotations = annotations[images[currentImageIndex]?.path] || [];
+              return (
+                <div style={{
+                  width: 220, flexShrink: 0,
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: 10,
+                  display: 'flex', flexDirection: 'column',
+                  maxHeight: canvasSize.height,
+                  overflow: 'hidden'
+                }}>
+                  {/* Panel header */}
+                  <div style={{
+                    padding: '10px 12px', borderBottom: '1px solid #e2e8f0',
+                    background: '#f1f5f9', flexShrink: 0
+                  }}>
+                    <div style={{ fontWeight: 700, fontSize: 13, color: '#1e293b' }}>Annotations</div>
+                    <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                      {images[currentImageIndex]?.name}
+                    </div>
+                  </div>
+
+                  {/* Annotation list */}
+                  <div style={{ overflowY: 'auto', flex: 1, padding: '8px 8px' }}>
+                    {curAnnotations.length === 0 ? (
+                      <div style={{ color: '#94a3b8', fontSize: 12, textAlign: 'center', padding: '20px 0' }}>
+                        No annotations yet
+                      </div>
+                    ) : (
+                      curAnnotations.map((ann, aIdx) => (
+                        <div
+                          key={ann.id}
+                          onClick={() => centerOnAnnotation(ann, currentImageIndex)}
+                          style={{
+                            display: 'flex', gap: 8, alignItems: 'flex-start',
+                            padding: '7px 8px', marginBottom: 6,
+                            background: 'white', border: '1px solid #e2e8f0',
+                            borderRadius: 8, cursor: 'pointer',
+                            transition: 'box-shadow 0.15s, border-color 0.15s'
+                          }}
+                          onMouseEnter={e => { e.currentTarget.style.borderColor = '#3b82f6'; e.currentTarget.style.boxShadow = '0 2px 8px rgba(59,130,246,0.15)'; }}
+                          onMouseLeave={e => { e.currentTarget.style.borderColor = '#e2e8f0'; e.currentTarget.style.boxShadow = 'none'; }}
+                        >
+                          <div style={{
+                            width: 22, height: 22, borderRadius: '50%',
+                            background: '#1e40af', color: 'white',
+                            fontSize: 11, fontWeight: 700,
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            flexShrink: 0, marginTop: 1
+                          }}>{aIdx + 1}</div>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontSize: 12, fontWeight: 600, color: '#334155', lineHeight: 1.3 }}>
+                              {ann.type === 'text' ? `"${ann.text}"` : ann.type.charAt(0).toUpperCase() + ann.type.slice(1)}
+                            </div>
+                            {ann.description && (
+                              <div style={{
+                                fontSize: 11, color: '#64748b', marginTop: 2,
+                                overflow: 'hidden', display: '-webkit-box',
+                                WebkitLineClamp: 3, WebkitBoxOrient: 'vertical',
+                                lineHeight: 1.4
+                              }}>
+                                {ann.description}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+
+          <div ref={canvasWrapperRef} className="relative border-2 border-gray-300 rounded-lg" style={{ flex: 1, minWidth: 0 }}>
             <canvas ref={canvasRef} />
 
             {pendingAnnotation && (
@@ -1705,8 +1815,9 @@ function App() {
                 </div>
               </div>
             )}
-          </div>
-        </div>
+          </div>{/* end canvas */}
+          </div>{/* end flex viewer row */}
+        </div>{/* end image viewer card */}
 
         {images.length > 0 && (
           <div className="bg-white rounded-lg shadow-lg p-6">
@@ -1719,7 +1830,10 @@ function App() {
                   <div key={idx} className={`border-b pb-4 ${isCurrentImage ? 'bg-blue-50 -mx-2 px-2 py-2 rounded-lg' : ''}`}>
                     <h3 
                       className="font-semibold text-gray-700 mb-2 cursor-pointer hover:text-blue-600 hover:underline transition"
-                      onClick={() => setCurrentImageIndex(idx)}
+                      onClick={() => {
+                        setCurrentImageIndex(idx);
+                        imageViewerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}
                     >
                       {image.name}
                     </h3>
@@ -1832,6 +1946,24 @@ function App() {
                   </div>
                   <p className="text-xs text-gray-500 mt-1">
                     PDF will only include images with annotations (compressed)
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-semibold text-gray-700 mb-2">
+                    Image Quality: {Math.round(jpegQuality * 100)}%
+                  </label>
+                  <input
+                    type="range"
+                    min="10"
+                    max="100"
+                    step="5"
+                    value={Math.round(jpegQuality * 100)}
+                    onChange={(e) => setJpegQuality(Number(e.target.value) / 100)}
+                    className="w-full"
+                  />
+                  <p className="text-xs text-gray-500 mt-1">
+                    Higher = better quality but larger files. 30–50% is a good balance.
                   </p>
                 </div>
 
