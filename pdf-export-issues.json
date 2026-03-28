@@ -1,0 +1,87 @@
+{
+  "project": "photo-annotator",
+  "issue": "PDF Export Problems",
+  "status": "in_progress",
+  "lastUpdated": "2026-03-28T22:01:00+08:00",
+  "problems": [
+    {
+      "id": 1,
+      "title": "Annotation Geometry Misalignment in PDF Export",
+      "description": "When exporting to PDF with image compression/resize, annotations appear in wrong positions on the exported image. The circles are offset from where they should be.",
+      "screenshot": "user_provided_screenshot_2026-03-28.png",
+      "details": {
+        "expected": "Annotations should appear at same relative positions as in the app canvas",
+        "actual": "Annotations are misaligned - appear shifted from correct positions",
+        "rootCause": "The fabric.js image scaling from center vs corner origin, or the coordinate transformation math is incorrect when images are resized for export"
+      },
+      "attempts": [
+        {
+          "date": "2026-03-28",
+          "change": "Changed fabricImg.scale() to use originX: 'left', originY: 'top' with scaleX/scaleY",
+          "result": "Still misaligned - see latest screenshot",
+          "codeLocation": "App.jsx ~line 946-953"
+        }
+      ],
+      "codeContext": {
+        "file": "src/App.jsx",
+        "function": "exportToPDF",
+        "lines": "920-1142",
+        "keyVariables": [
+          "scaleToFit - scales full image to fit MAX_IMAGE_DIMENSION",
+          "exportWidth/exportHeight - dimensions of resized image",
+          "scaleX/scaleY - ratio of export size to displayed size in app",
+          "offsetX/offsetY - how much image is offset in app canvas (centered)",
+          "appCanvasScale - how much image was scaled in app canvas"
+        ]
+      },
+      "suggestedFix": "Debug the coordinate transformation math. The annotation positions stored in state are relative to the displayed image in the app. When exporting, we resize the image to exportWidth/exportHeight. The annotation positions need to be scaled by (exportWidth / displayedWidth) and (exportHeight / displayedHeight), but we also need to account for the offset properly."
+    },
+    {
+      "id": 2,
+      "title": "Unicode/Chinese Text Garbled in PDF Sidebar",
+      "description": "Chinese characters in annotation descriptions appear as random symbols/garbled text in the PDF annotation sidebar.",
+      "screenshot": "user_provided_screenshot_2026-03-28.png",
+      "details": {
+        "expected": "Chinese text should display correctly in PDF sidebar",
+        "actual": "Chinese text shows as garbled symbols like 'yû~d', 'W0c‰v„po{<'",
+        "rootCause": "jsPDF's built-in fonts (Helvetica, Courier) don't support CJK/Unicode characters above basic Latin"
+      },
+      "attempts": [
+        {
+          "date": "2026-03-28",
+          "change": "Changed font from 'helvetica' to 'courier' in PDF text rendering",
+          "result": "Still garbled - courier also has limited Unicode support",
+          "codeLocation": "App.jsx ~line 1113-1127"
+        }
+      ],
+      "codeContext": {
+        "file": "src/App.jsx", 
+        "function": "exportToPDF and embedUnicodeFont",
+        "lines": "868-876, 1108-1142",
+        "currentFont": "courier"
+      },
+      "suggestedFix": "Need to embed a custom Unicode font like Noto Sans CJK or similar. This requires: 1) Downloading a TTF font file, 2) Converting to base64 or loading via jspdf-fontawesome plugin, 3) Calling pdf.addFileToVFS() and pdf.addFont(). Note: This will increase bundle size by 2-5MB."
+    }
+  ],
+  "workingFeatures": [
+    "Multi-part PDF export splits large exports into multiple files",
+    "Image compression is working (quality 0.1, max dimension 1000px)",
+    "PDF file size is under control (~15MB for 10 images with compression)",
+    "All annotations are being exported to PDF",
+    "PDF layout with image on left and sidebar on right is working"
+  ],
+  "constants": {
+    "MAX_IMAGES_PER_PDF": 10,
+    "JPEG_QUALITY": 0.1,
+    "MAX_IMAGE_DIMENSION": 1000
+  },
+  "relatedFiles": [
+    "src/App.jsx - main exportToPDF function (lines 868-1182)",
+    "src/App.jsx - savePdf helper function (lines 1161-1182)"
+  ],
+  "nextSteps": [
+    "Fix annotation coordinate transformation math",
+    "Implement proper Unicode font embedding for Chinese support",
+    "Test with various image sizes and annotation positions"
+  ]
+}
