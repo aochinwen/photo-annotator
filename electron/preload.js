@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('electron', {
   // File operations
   readImage: (path) => ipcRenderer.invoke('file:readImage', path),
   writeFile: (filePath, base64Data) => ipcRenderer.invoke('file:writeFile', { filePath, base64Data }),
+  loadCJKFont: () => ipcRenderer.invoke('font:loadCJKFont'),
   
   // App info
   isElectron: true

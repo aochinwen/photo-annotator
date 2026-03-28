@@ -866,140 +866,24 @@ function App() {
   };
 
   /**
-   * Renders the annotation sidebar as a Canvas2D image, which supports full Unicode/CJK.
-   * jsPDF built-in fonts (Helvetica, Courier) only cover Latin — Chinese characters
-   * get garbled. By drawing onto an HTML5 canvas and embedding the PNG into the PDF
-   * we leverage the OS/browser font stack for correct glyph rendering.
+   * Register the bundled CJK font with a jsPDF instance so Chinese/Unicode
+   * characters render as real selectable text in the PDF (not images).
+   * Falls back to helvetica if the font could not be loaded.
    *
-   * @param {Array}  imageAnnotations  annotations for this image
-   * @param {number} widthPx           pixel width of the sidebar canvas
-   * @param {number} heightPx          pixel height of the sidebar canvas
-   * @param {string} imageFilename     short label printed at top
-   * @returns {string}  PNG data-URL ready for pdf.addImage()
+   * @param {jsPDF} pdf
+   * @param {string|null} fontBase64  base64-encoded TTF, or null
+   * @returns {string}  font name to use ('CJKFont' or 'helvetica')
    */
-  const renderSidebarAsImage = (imageAnnotations, widthPx, heightPx, imageFilename) => {
-    const canvas = document.createElement('canvas');
-    canvas.width  = widthPx;
-    canvas.height = heightPx;
-    const ctx = canvas.getContext('2d');
-
-    // Background
-    ctx.fillStyle = '#f5f5f5';
-    ctx.fillRect(0, 0, widthPx, heightPx);
-
-    // Use a system font stack that includes CJK fonts
-    const fontStack = `"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", 
-                        "Noto Sans CJK SC", "WenQuanYi Micro Hei", Arial, sans-serif`;
-
-    // Fixed large sizes — this canvas is rendered at 1200px wide and scaled down
-    // to the PDF sidebar column (~55mm). At 72dpi in PDF, 55mm ≈ 157pt.
-    // Using large px values here means text is crisp when downscaled.
-    const PADDING   = 40;
-    const LINE_H    = 80;    // px between lines
-    const FONT_SIZE = 72;    // px — bold annotation label
-    const SMALL     = 60;    // px — description text
-    let y = PADDING + FONT_SIZE;
-
-    // Title
-    ctx.fillStyle = '#1e293b';
-    ctx.font = `bold ${FONT_SIZE + 10}px ${fontStack}`;
-    ctx.fillText('Annotations', PADDING, y);
-    y += LINE_H * 1.4;
-
-    // Divider
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(PADDING, y - 16);
-    ctx.lineTo(widthPx - PADDING, y - 16);
-    ctx.stroke();
-    y += 10;
-
-    // Helper: word-wrap text to fit available width
-    const wrapText = (text, maxWidth, fontSize) => {
-      ctx.font = `${fontSize}px ${fontStack}`;
-      const lines = [];
-      let line = '';
-      for (const ch of text) {
-        const test = line + ch;
-        if (ctx.measureText(test).width > maxWidth && line.length > 0) {
-          lines.push(line);
-          line = ch;
-        } else {
-          line = test;
-        }
-      }
-      if (line) lines.push(line);
-      return lines;
-    };
-
-    const BADGE_R    = 36;   // badge radius px
-    const BADGE_X    = PADDING + BADGE_R;
-    const TEXT_START = PADDING + BADGE_R * 2 + 16;
-    const maxTextWidth = widthPx - TEXT_START - PADDING;
-
-    imageAnnotations.forEach((annotation, idx) => {
-      if (y > heightPx - PADDING * 2) return; // overflow guard
-
-      // Index badge
-      ctx.fillStyle = '#1e40af';
-      ctx.beginPath();
-      ctx.arc(BADGE_X, y - BADGE_R * 0.3, BADGE_R, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `bold ${SMALL}px ${fontStack}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(String(idx + 1), BADGE_X, y + BADGE_R * 0.3);
-      ctx.textAlign = 'left';
-
-      // Type label
-      const typeText = annotation.type === 'text'
-        ? `"${annotation.text}"`
-        : annotation.type.charAt(0).toUpperCase() + annotation.type.slice(1);
-      ctx.fillStyle = '#334155';
-      ctx.font = `bold ${FONT_SIZE}px ${fontStack}`;
-      const typeLines = wrapText(typeText, maxTextWidth, FONT_SIZE);
-      typeLines.forEach(line => {
-        if (y <= heightPx - PADDING) {
-          ctx.fillText(line, TEXT_START, y);
-          y += LINE_H;
-        }
-      });
-
-      // Description (CJK-safe)
-      if (annotation.description) {
-        ctx.fillStyle = '#64748b';
-        ctx.font = `${SMALL}px ${fontStack}`;
-        const descLines = wrapText(annotation.description, maxTextWidth, SMALL);
-        descLines.forEach(line => {
-          if (y <= heightPx - PADDING) {
-            ctx.fillText(line, TEXT_START, y);
-            y += LINE_H - 10;
-          }
-        });
-      }
-
-      y += 24; // gap between annotations
-
-      // Thin separator
-      if (idx < imageAnnotations.length - 1 && y <= heightPx - PADDING) {
-        ctx.strokeStyle = '#e2e8f0';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(PADDING, y - 8);
-        ctx.lineTo(widthPx - PADDING, y - 8);
-        ctx.stroke();
-        y += 16;
-      }
-    });
-
-    // Filename footer
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = `${SMALL - 10}px ${fontStack}`;
-    const short = imageFilename.length > 40 ? imageFilename.substring(0, 37) + '...' : imageFilename;
-    ctx.fillText(short, PADDING, heightPx - 24);
-
-    return canvas.toDataURL('image/png');
+  const registerCJKFont = (pdf, fontBase64) => {
+    if (!fontBase64) return 'helvetica';
+    try {
+      pdf.addFileToVFS('CJKFont.ttf', fontBase64);
+      pdf.addFont('CJKFont.ttf', 'CJKFont', 'normal');
+      return 'CJKFont';
+    } catch (err) {
+      console.warn('Failed to register CJK font, falling back to helvetica:', err);
+      return 'helvetica';
+    }
   };
 
   const exportToPDF = async () => {
@@ -1014,7 +898,20 @@ function App() {
       return;
     }
 
-    // Constants for PDF export - very aggressive compression for <1MB per image
+    // Load the bundled CJK font ONCE before the export loop.
+    // This gives us real Unicode/Chinese text in the PDF (searchable + copyable).
+    let cjkFontBase64 = null;
+    if (window.electron?.loadCJKFont) {
+      const fontResult = await window.electron.loadCJKFont();
+      if (fontResult.success) {
+        cjkFontBase64 = fontResult.base64;
+        console.log('CJK font loaded, size:', Math.round(fontResult.base64.length * 0.75 / 1024), 'KB');
+      } else {
+        console.warn('CJK font not available:', fontResult.error);
+      }
+    }
+
+    // Constants for PDF export
     const MAX_IMAGES_PER_PDF = 10;
     const JPEG_QUALITY = 0.1;
     const MAX_IMAGE_DIMENSION = 1000;
@@ -1035,6 +932,8 @@ function App() {
     let currentPdfIndex = 0;
     let currentImageInBatch = 0;
     let pdf = new jsPDF('p', 'mm', 'a4');
+    // Register CJK font in the first PDF
+    let sidebarFont = registerCJKFont(pdf, cjkFontBase64);
     const pageWidth = pdf.internal.pageSize.getWidth();
     const pageHeight = pdf.internal.pageSize.getHeight();
     
@@ -1048,6 +947,8 @@ function App() {
         currentPdfIndex++;
         currentImageInBatch = 0;
         pdf = new jsPDF('p', 'mm', 'a4');
+        // Re-register the CJK font in the fresh PDF instance
+        sidebarFont = registerCJKFont(pdf, cjkFontBase64);
       }
       
       if (currentImageInBatch > 0) pdf.addPage();
@@ -1220,33 +1121,88 @@ function App() {
                 const dataSizeMB = (imgData.length * 0.75) / 1024 / 1024;
                 console.log(`Image ${i + 1} data URL size: ${dataSizeMB.toFixed(2)} MB (quality: ${JPEG_QUALITY})`);
                 
-                // Layout: Image on left (70%), annotations sidebar on right (30%)
+                // Layout: Image on left (65%), annotations sidebar on right (27%)
                 const imageWidth = pageWidth * 0.65;
-                const sidebarX = pageWidth * 0.68;
-                const sidebarWidth = pageWidth * 0.27;
                 
                 const imgHeight = (exportHeight * imageWidth) / exportWidth;
                 const maxImgHeight = pageHeight - 20;
                 const finalImgHeight = Math.min(imgHeight, maxImgHeight);
                 
                 pdf.addImage(imgData, 'JPEG', 10, 10, imageWidth, finalImgHeight);
-                
-              // Render sidebar at a fixed large canvas size so fonts are always legible.
-                // 1200 x 1800 px canvas renders at ~72px font, then jsPDF scales it down
-                // to the sidebar column (~27% of A4 width = ~56mm). The high resolution
-                // ensures the text is sharp and readable at any zoom level in the PDF.
-                const SIDEBAR_CANVAS_W = 1200;
-                const SIDEBAR_CANVAS_H = 1800;
-                const sidebarImgData = renderSidebarAsImage(
-                  imageAnnotations,
-                  SIDEBAR_CANVAS_W,
-                  SIDEBAR_CANVAS_H,
-                  imageFile.name
-                );
-                pdf.addImage(sidebarImgData, 'PNG', sidebarX, 10, sidebarWidth, pageHeight - 20);
 
-                // Image filename at bottom left (Latin-safe, use built-in font)
-                pdf.setFontSize(7);
+                // ── Real-text sidebar using embedded CJK font ──
+                // Text is now real PDF text: searchable, copyable, renders at any zoom.
+                const sidebarX  = pageWidth * 0.68;
+                const sidebarWidth = pageWidth * 0.27;
+
+                // Sidebar background
+                pdf.setFillColor(245, 247, 250);
+                pdf.rect(sidebarX, 10, sidebarWidth, pageHeight - 20, 'F');
+
+                // Left accent bar
+                pdf.setDrawColor(59, 130, 246);
+                pdf.setLineWidth(0.5);
+                pdf.line(sidebarX, 10, sidebarX, pageHeight - 10);
+
+                // Title
+                pdf.setFont(sidebarFont, 'normal');
+                pdf.setFontSize(10);
+                pdf.setTextColor(30, 41, 59);
+                pdf.text('Annotations', sidebarX + 3, 18);
+
+                // Divider
+                pdf.setDrawColor(203, 213, 225);
+                pdf.setLineWidth(0.3);
+                pdf.line(sidebarX + 2, 21, sidebarX + sidebarWidth - 2, 21);
+
+                let yPos = 27;          // mm
+                const lineH  = 5;      // mm per line of text
+                const indent = sidebarX + 10;
+                const maxW   = sidebarWidth - 12; // wrap width in mm
+
+                imageAnnotations.forEach((annotation, idx) => {
+                  if (yPos > pageHeight - 15) return;
+
+                  // ① Numbered badge
+                  pdf.setFillColor(30, 64, 175);
+                  pdf.circle(sidebarX + 4, yPos - 1.5, 3, 'F');
+                  pdf.setFont('helvetica', 'bold');
+                  pdf.setFontSize(6);
+                  pdf.setTextColor(255, 255, 255);
+                  pdf.text(String(idx + 1), sidebarX + 4, yPos - 0.5, { align: 'center' });
+
+                  // ② Type / inline text label
+                  pdf.setFont(sidebarFont, 'normal');
+                  pdf.setFontSize(9);
+                  pdf.setTextColor(51, 65, 85);
+                  const typeText = annotation.type === 'text'
+                    ? `"${annotation.text}"`
+                    : annotation.type.charAt(0).toUpperCase() + annotation.type.slice(1);
+                  const typeLines = pdf.splitTextToSize(typeText, maxW);
+                  pdf.text(typeLines, indent, yPos);
+                  yPos += typeLines.length * lineH;
+
+                  // ③ Description — CJK characters render correctly via the bundled font
+                  if (annotation.description && yPos <= pageHeight - 15) {
+                    pdf.setFontSize(7.5);
+                    pdf.setTextColor(100, 116, 139);
+                    const descLines = pdf.splitTextToSize(annotation.description, maxW);
+                    pdf.text(descLines, indent, yPos);
+                    yPos += descLines.length * (lineH - 0.5);
+                  }
+
+                  yPos += 3; // gap between entries
+
+                  // Separator
+                  if (idx < imageAnnotations.length - 1 && yPos <= pageHeight - 15) {
+                    pdf.setDrawColor(226, 232, 240);
+                    pdf.setLineWidth(0.2);
+                    pdf.line(sidebarX + 2, yPos - 1, sidebarX + sidebarWidth - 2, yPos - 1);
+                  }
+                });
+
+                // Filename footer (Latin — helvetica is fine)
+                pdf.setFontSize(6.5);
                 pdf.setFont('helvetica', 'normal');
                 pdf.setTextColor(120, 120, 120);
                 const filename = imageFile.name.length > 30 ? imageFile.name.substring(0, 27) + '...' : imageFile.name;

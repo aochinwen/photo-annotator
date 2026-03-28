@@ -88,7 +88,7 @@ function setupIpcHandlers() {
     return result.filePath;
   });
 
-  // File: Write raw bytes to disk (used for reliable PDF saving in Electron)
+  // File: Read raw bytes from disk (used for reliable PDF saving in Electron)
   ipcMain.handle('file:writeFile', async (event, { filePath, base64Data }) => {
     try {
       const buffer = Buffer.from(base64Data, 'base64');
@@ -98,6 +98,27 @@ function setupIpcHandlers() {
       console.error('Error writing file:', error);
       return { success: false, error: error.message };
     }
+  });
+
+  // Font: Load the bundled CJK font for jsPDF Unicode text rendering
+  ipcMain.handle('font:loadCJKFont', async () => {
+    // Try bundled font first (electron/fonts/CJKFont.ttf)
+    const candidates = [
+      path.join(__dirname, 'fonts', 'CJKFont.ttf'),
+      path.join(app.getAppPath(), 'electron', 'fonts', 'CJKFont.ttf'),
+      path.join(process.resourcesPath || '', 'fonts', 'CJKFont.ttf'),
+    ];
+    for (const fontPath of candidates) {
+      if (fs.existsSync(fontPath)) {
+        try {
+          const data = fs.readFileSync(fontPath);
+          return { success: true, base64: data.toString('base64') };
+        } catch (err) {
+          console.error('Error reading CJK font:', fontPath, err);
+        }
+      }
+    }
+    return { success: false, error: 'CJK font not found' };
   });
 
   // Dialog: Open folder
