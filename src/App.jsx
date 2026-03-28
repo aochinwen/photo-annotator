@@ -98,7 +98,11 @@ function App() {
     console.log('Refs updated - images:', images.length, 'currentIndex:', currentImageIndex);
   }, [images, currentImageIndex]);
 
-  // Handle canvas resize
+  // Handle canvas resize.
+  // Depends on images.length because the left annotation panel (220px) only renders
+  // when images are loaded — so the canvas wrapper width changes at that moment.
+  // Without this dependency, canvasSize would be stale (full-width) while the
+  // actual wrapper is 220px narrower, causing all annotation coordinates to be off.
   useEffect(() => {
     const updateCanvasSize = () => {
       if (canvasWrapperRef.current) {
@@ -115,10 +119,14 @@ function App() {
       }
     };
 
-    updateCanvasSize();
+    // Small delay on images change so the DOM has painted the panel before we measure
+    const timer = setTimeout(updateCanvasSize, 0);
     window.addEventListener('resize', updateCanvasSize);
-    return () => window.removeEventListener('resize', updateCanvasSize);
-  }, []);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('resize', updateCanvasSize);
+    };
+  }, [images.length]); // re-run when panel appears/disappears
 
   useEffect(() => {
     if (canvasRef.current && !canvasInitialized.current) {
